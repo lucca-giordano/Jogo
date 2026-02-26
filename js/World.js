@@ -7,7 +7,10 @@ export const BLOCK_TYPES = {
     DIRT: 1,
     WOOD: 2,
     STONE: 3,
-    LEAVES: 4
+    LEAVES: 4,
+    PLANK: 5,
+    STICK: 6,
+    STONE_SWORD: 7
 };
 
 // Colors for the placeholders
@@ -15,8 +18,67 @@ export const BLOCK_COLORS = {
     [BLOCK_TYPES.DIRT]: 0x8b4513,  // SaddleBrown
     [BLOCK_TYPES.WOOD]: 0x5c4033,  // Dark Wood
     [BLOCK_TYPES.STONE]: 0x808080, // Gray
-    [BLOCK_TYPES.LEAVES]: 0x228b22 // ForestGreen
+    [BLOCK_TYPES.LEAVES]: 0x228b22, // ForestGreen
+    [BLOCK_TYPES.PLANK]: 0xd2b48c, // Burlywood/Light Brown
+    [BLOCK_TYPES.STICK]: 0x8b4513, // SaddleBrown/Darker Brown
+    [BLOCK_TYPES.STONE_SWORD]: 0x708090 // SlateGray
 };
+
+export const BLOCK_NAMES = {
+    [BLOCK_TYPES.DIRT]: "Terra",
+    [BLOCK_TYPES.WOOD]: "Madeira",
+    [BLOCK_TYPES.STONE]: "Pedra",
+    [BLOCK_TYPES.LEAVES]: "Folhas",
+    [BLOCK_TYPES.PLANK]: "Tábua",
+    [BLOCK_TYPES.STICK]: "Graveto",
+    [BLOCK_TYPES.STONE_SWORD]: "Espada de Pedra"
+};
+
+export function createItemVisual(scene, x, y, type, baseSize = 32) {
+    const container = scene.add.container(x, y);
+
+    if (type === BLOCK_TYPES.EMPTY) {
+        return container;
+    }
+
+    if (type === BLOCK_TYPES.STICK) {
+        // Retângulo 8x24 centralizado
+        const w = (8 / 32) * baseSize;
+        const h = (24 / 32) * baseSize;
+        const stick = scene.add.rectangle(0, 0, w, h, BLOCK_COLORS[type]);
+        container.add(stick);
+    }
+    else if (type === BLOCK_TYPES.STONE_SWORD) {
+        // Punho marrom + Lâmina cinza
+        const handleW = (4 / 32) * baseSize;
+        const handleH = (10 / 32) * baseSize;
+        const bladeW = (12 / 32) * baseSize;
+        const bladeH = (26 / 32) * baseSize;
+
+        const handle = scene.add.rectangle(0, baseSize * 0.25, handleW, handleH, 0x5c4033);
+        const blade = scene.add.rectangle(0, -baseSize * 0.1, bladeW, bladeH, 0x808080);
+
+        // Guard (opcional, detalhezinho visual)
+        const guardW = (16 / 32) * baseSize;
+        const guardH = (4 / 32) * baseSize;
+        const guard = scene.add.rectangle(0, baseSize * 0.1, guardW, guardH, 0x5c4033);
+
+        container.add([handle, guard, blade]);
+    }
+    else {
+        // Bloco Genérico: retângulo de baseSize x baseSize
+        const block = scene.add.rectangle(0, 0, baseSize, baseSize, BLOCK_COLORS[type]);
+        // Adicionar um leve contorno interno se desejar
+        block.setStrokeStyle(1, 0x000000, 0.4);
+        container.add(block);
+    }
+
+    // Guardar a referência real de hit bounds baseada no Container/Children se necessário, mas manter centralizado
+    // setSize afeta as zonas interativas do container se decidirmos usar Phaser.Input nele
+    container.setSize(baseSize, baseSize);
+
+    return container;
+}
 
 export class World {
     constructor(scene) {
@@ -169,20 +231,24 @@ export class World {
     }
 
     spawnDrop(gx, gy, type) {
-        const color = BLOCK_COLORS[type];
         const pixelX = gx * BLOCK_SIZE + BLOCK_SIZE / 2;
         const pixelY = gy * BLOCK_SIZE + BLOCK_SIZE / 2;
 
-        const drop = this.scene.add.rectangle(pixelX, pixelY, BLOCK_SIZE / 3, BLOCK_SIZE / 3, color);
-        this.dropsGroup.add(drop);
+        const containerVisual = createItemVisual(this.scene, pixelX, pixelY, type, BLOCK_SIZE / 2);
+        this.dropsGroup.add(containerVisual);
 
-        // Configurar física do drop
-        drop.body.setBounce(0.4);
-        drop.body.setCollideWorldBounds(true);
-        // Pequena força aleatória
-        drop.body.setVelocity(Phaser.Math.Between(-50, 50), -150);
+        // Configurar física do drop no Container
+        this.scene.physics.add.existing(containerVisual);
 
-        // Armazena o tipo de bloco no drop para uso no inventário (Fase 5)
-        drop.blockType = type;
+        // Need to set body size since container physics are sometimes zero-sized
+        containerVisual.body.setSize(BLOCK_SIZE / 2, BLOCK_SIZE / 2);
+        containerVisual.body.setOffset(-BLOCK_SIZE / 4, -BLOCK_SIZE / 4);
+
+        containerVisual.body.setBounce(0.4);
+        containerVisual.body.setCollideWorldBounds(true);
+        containerVisual.body.setVelocity(Phaser.Math.Between(-50, 50), -150);
+
+        // Armazena o tipo de bloco no drop para uso no inventário
+        containerVisual.blockType = type;
     }
 }

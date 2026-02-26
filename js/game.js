@@ -1,6 +1,8 @@
 import { World, BLOCK_SIZE, BLOCK_TYPES } from './World.js';
 import { Player } from './Player.js';
 import { Inventory } from './Inventory.js';
+import { TimeManager } from './TimeManager.js';
+import { EnemyManager } from './EnemyManager.js';
 
 // Configuração base do jogo usando Phaser 3
 const config = {
@@ -27,6 +29,8 @@ const game = new Phaser.Game(config);
 let world;
 let player;
 let inventory;
+let timeManager;
+let enemyManager;
 
 function preload() { }
 
@@ -36,10 +40,13 @@ function create() {
     player = new Player(this, 400, 100);
 
     inventory = new Inventory(this);
+    timeManager = new TimeManager(this, inventory);
+    enemyManager = new EnemyManager(this, world, player, timeManager);
 
     // Colisões do mundo estático
     this.physics.add.collider(player.sprite, world.blocksGroup);
     this.physics.add.collider(world.dropsGroup, world.blocksGroup);
+    this.physics.add.collider(enemyManager.enemiesGroup, world.blocksGroup);
 
     // Coletar itens jogados no chão
     this.physics.add.overlap(player.sprite, world.dropsGroup, (pSprite, drop) => {
@@ -49,32 +56,75 @@ function create() {
         }
     });
 
+    // Dano ao Player
+    this.physics.add.overlap(player.sprite, enemyManager.enemiesGroup, (pSprite, enemy) => {
+        player.takeDamage(inventory);
+    });
+
+    this.input.keyboard.on('keydown-E', () => {
+        inventory.toggle();
+    });
+
     this.input.mouse.disableContextMenu();
 
     this.input.on('pointerdown', (pointer) => {
+        // Ignorar cliques no mundo se o inventário estiver com um item pendurado no ponteiro
+        if (inventory.isHoldingItem()) return;
+
         const x = pointer.worldX;
         const y = pointer.worldY;
 
         const gx = Math.floor(x / BLOCK_SIZE);
         const gy = Math.floor(y / BLOCK_SIZE);
 
+        const typeToPlace = inventory.getHandBlockType();
+
         if (pointer.rightButtonDown()) {
-            const typeToPlace = inventory.getHandBlockType();
-            if (typeToPlace !== BLOCK_TYPES.EMPTY) {
-                // Modificamos placeBlock no World.js, que apenas coloca. Aqui validamos se teve sucesso e consumimos 1 item da mão.
+            if (typeToPlace !== BLOCK_TYPES.EMPTY && typeToPlace !== BLOCK_TYPES.STONE_SWORD) {
                 if (world.grid[gy] && world.grid[gy][gx] === BLOCK_TYPES.EMPTY) {
                     world.placeBlock(gx, gy, typeToPlace);
                     inventory.consumeHandItem();
                 }
             }
         } else {
-            world.breakBlock(gx, gy);
+            // Left click: Attack if holding sword
+            if (typeToPlace === BLOCK_TYPES.STONE_SWORD) {
+                player.attack();
+            } else {
+                // Otherwise break block
+                world.breakBlock(gx, gy);
+            }
         }
     });
 }
 
-function update() {
+function update(time, delta) {
     if (player) {
         player.update();
+
+        // Sync player tool sprite visibility to current item in hand
+        const handType = inventory.getHandBlockType();
+        if (handType === BLOCK_TYPES.STONE_SWORD) {
+            player.toolSprite.setVisible(true);
+        } else {
+            player.toolSprite.setVisible(false);
+        }
+
+        // Dano da Espada nos Inimigos
+        if (player.isAttacking && handType === BLOCK_TYPES.STONE_SWORD) {
+            const swordBounds = player.toolSprite.getBounds();
+            enemyManager.enemiesGroup.getChildren().forEach(enemy => {
+                const enemyBounds = enemy.getBounds();
+                if (Phaser.Geom.Intersects.RectangleToRectangle(swordBounds, enemyBounds)) {
+                    enemy.destroy();
+                }
+            });
+        }
+    }
+    if (timeManager) {
+        timeManager.update(delta);
+    }
+    if (enemyManager) {
+        enemyManager.update(delta);
     }
 }
