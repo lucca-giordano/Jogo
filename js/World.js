@@ -24,6 +24,15 @@ export const BLOCK_COLORS = {
     [BLOCK_TYPES.STONE_SWORD]: 0x708090 // SlateGray
 };
 
+export const BLOCK_SPRITES = {
+    [BLOCK_TYPES.DIRT]: 'dirt',
+    [BLOCK_TYPES.WOOD]: 'trunk',
+    [BLOCK_TYPES.STONE]: 'stone',
+    [BLOCK_TYPES.LEAVES]: 'leaves',
+    [BLOCK_TYPES.PLANK]: 'wood',
+    [BLOCK_TYPES.STONE_SWORD]: 'sword_stone'
+};
+
 export const BLOCK_NAMES = {
     [BLOCK_TYPES.DIRT]: "Terra",
     [BLOCK_TYPES.WOOD]: "Madeira",
@@ -32,6 +41,17 @@ export const BLOCK_NAMES = {
     [BLOCK_TYPES.PLANK]: "Tábua",
     [BLOCK_TYPES.STICK]: "Graveto",
     [BLOCK_TYPES.STONE_SWORD]: "Espada de Pedra"
+};
+
+export const BLOCK_PLACEABLE = {
+    [BLOCK_TYPES.EMPTY]: false,
+    [BLOCK_TYPES.DIRT]: true,
+    [BLOCK_TYPES.WOOD]: true,
+    [BLOCK_TYPES.STONE]: true,
+    [BLOCK_TYPES.LEAVES]: true,
+    [BLOCK_TYPES.PLANK]: true,
+    [BLOCK_TYPES.STICK]: false,
+    [BLOCK_TYPES.STONE_SWORD]: false
 };
 
 export function createItemVisual(scene, x, y, type, baseSize = 32) {
@@ -48,29 +68,18 @@ export function createItemVisual(scene, x, y, type, baseSize = 32) {
         const stick = scene.add.rectangle(0, 0, w, h, BLOCK_COLORS[type]);
         container.add(stick);
     }
-    else if (type === BLOCK_TYPES.STONE_SWORD) {
-        // Punho marrom + Lâmina cinza
-        const handleW = (4 / 32) * baseSize;
-        const handleH = (10 / 32) * baseSize;
-        const bladeW = (12 / 32) * baseSize;
-        const bladeH = (26 / 32) * baseSize;
-
-        const handle = scene.add.rectangle(0, baseSize * 0.25, handleW, handleH, 0x5c4033);
-        const blade = scene.add.rectangle(0, -baseSize * 0.1, bladeW, bladeH, 0x808080);
-
-        // Guard (opcional, detalhezinho visual)
-        const guardW = (16 / 32) * baseSize;
-        const guardH = (4 / 32) * baseSize;
-        const guard = scene.add.rectangle(0, baseSize * 0.1, guardW, guardH, 0x5c4033);
-
-        container.add([handle, guard, blade]);
-    }
     else {
-        // Bloco Genérico: retângulo de baseSize x baseSize
-        const block = scene.add.rectangle(0, 0, baseSize, baseSize, BLOCK_COLORS[type]);
-        // Adicionar um leve contorno interno se desejar
-        block.setStrokeStyle(1, 0x000000, 0.4);
-        container.add(block);
+        const spriteKey = BLOCK_SPRITES[type];
+        if (spriteKey) {
+            const block = scene.add.image(0, 0, spriteKey);
+            block.setDisplaySize(baseSize, baseSize);
+            container.add(block);
+        } else {
+            // Bloco Genérico: retângulo de baseSize x baseSize
+            const block = scene.add.rectangle(0, 0, baseSize, baseSize, BLOCK_COLORS[type] || 0xffffff);
+            block.setStrokeStyle(1, 0x000000, 0.4);
+            container.add(block);
+        }
     }
 
     // Guardar a referência real de hit bounds baseada no Container/Children se necessário, mas manter centralizado
@@ -105,6 +114,8 @@ export class World {
             }
         }
 
+        let treesSpawned = 0;
+
         for (let x = 0; x < WORLD_COLS; x++) {
             // Camada 1 (Superfície - Y: 0)
             this.grid[WORLD_ROWS - 5][x] = BLOCK_TYPES.DIRT;
@@ -118,7 +129,20 @@ export class World {
 
             // Chance de árvore
             if (Math.random() < 0.1) {
-                this.spawnTree(x, WORLD_ROWS - 6);
+                if (this.spawnTree(x, WORLD_ROWS - 6)) {
+                    treesSpawned++;
+                }
+            }
+        }
+
+        // Força pelo menos 3 a 5 árvores caso a aleatoriedade inicial seja muito baixa
+        const targetTrees = Phaser.Math.Between(3, 5);
+        let attempts = 0;
+        while (treesSpawned < targetTrees && attempts < 100) {
+            attempts++;
+            const randomX = Phaser.Math.Between(2, WORLD_COLS - 3);
+            if (this.spawnTree(randomX, WORLD_ROWS - 6)) {
+                treesSpawned++;
             }
         }
     }
@@ -130,7 +154,12 @@ export class World {
 
         // Regra: Verifica limites do mapa para não desenhar folhas pra fora
         if (x < halfCanopy || x > WORLD_COLS - 1 - halfCanopy) {
-            return;
+            return false;
+        }
+
+        // Não nascer grudada com outra já existente (checa se base está vazia)
+        if (this.grid[baseY][x] !== BLOCK_TYPES.EMPTY) {
+            return false;
         }
 
         if (isLarge) {
@@ -169,6 +198,8 @@ export class World {
             // Topo (1 de largura)
             if (this.grid[topY][x] === BLOCK_TYPES.EMPTY) this.grid[topY][x] = BLOCK_TYPES.LEAVES;
         }
+
+        return true;
     }
 
     renderWorld() {
@@ -183,23 +214,36 @@ export class World {
     }
 
     createBlockSprite(x, y, type) {
-        const color = BLOCK_COLORS[type];
-        // Coordinates in Phaser are typically centered for shapes unless origin is changed.
-        // We set origin(0,0) so x,y matches the top-left corner of the grid cell.
+        const spriteKey = BLOCK_SPRITES[type];
         const pixelX = x * BLOCK_SIZE;
         const pixelY = y * BLOCK_SIZE;
 
-        const rect = this.scene.add.rectangle(pixelX, pixelY, BLOCK_SIZE, BLOCK_SIZE, color).setOrigin(0, 0);
+        let blockObj;
+        if (spriteKey) {
+            blockObj = this.scene.add.image(pixelX, pixelY, spriteKey);
+            if (type === BLOCK_TYPES.WOOD) {
+                // Manter proporção original, escalando pela largura e usando origem na base
+                const scale = BLOCK_SIZE / blockObj.width;
+                blockObj.setScale(scale);
+                blockObj.setOrigin(0.5, 1);
+                blockObj.setPosition(pixelX + BLOCK_SIZE / 2, pixelY + BLOCK_SIZE);
+            } else {
+                blockObj.setOrigin(0, 0);
+                blockObj.setDisplaySize(BLOCK_SIZE, BLOCK_SIZE);
+            }
+        } else {
+            const color = BLOCK_COLORS[type] || 0xffffff;
+            blockObj = this.scene.add.rectangle(pixelX, pixelY, BLOCK_SIZE, BLOCK_SIZE, color)
+                .setOrigin(0, 0);
+            blockObj.setStrokeStyle(1, 0x000000, 0.5);
+        }
 
         // Add to the physics static group
-        this.blocksGroup.add(rect);
+        this.blocksGroup.add(blockObj);
         // Sync static body to origin 0,0 position
-        rect.body.updateFromGameObject();
+        blockObj.body.updateFromGameObject();
 
-        // Outline for visual grid (optional, but helps terraria feel)
-        rect.setStrokeStyle(1, 0x000000, 0.5);
-
-        this.blockSprites[y][x] = rect;
+        this.blockSprites[y][x] = blockObj;
     }
 
     breakBlock(gx, gy) {

@@ -325,6 +325,9 @@ export class Inventory {
     toggle() {
         this.isOpen = !this.isOpen;
         this.updateUIVisibility();
+        if (!this.isOpen) {
+            this.hideTooltip();
+        }
     }
 
     updateUIVisibility() {

@@ -1,4 +1,4 @@
-import { World, BLOCK_SIZE, BLOCK_TYPES } from './World.js';
+import { World, BLOCK_SIZE, BLOCK_TYPES, BLOCK_PLACEABLE } from './World.js';
 import { Player } from './Player.js';
 import { Inventory } from './Inventory.js';
 import { TimeManager } from './TimeManager.js';
@@ -8,7 +8,7 @@ import { EnemyManager } from './EnemyManager.js';
 const config = {
     type: Phaser.AUTO, // Usa WebGL se disponível, caso contrário Canvas
     width: 800,
-    height: 608,
+    height: 600,
     parent: 'game-container', // ID da div no HTML
     physics: {
         default: 'arcade',
@@ -32,7 +32,25 @@ let inventory;
 let timeManager;
 let enemyManager;
 
-function preload() { }
+function preload() {
+    this.load.image('dirt', './assets/Tiles/dirt.png');
+    this.load.image('stone', './assets/Tiles/stone.png');
+    this.load.image('trunk', './assets/Tiles/trunk_mid.png');
+    this.load.image('leaves', './assets/Tiles/leaves.png');
+    this.load.image('wood', './assets/Tiles/wood.png');
+
+    this.load.image('sword_stone', './assets/Items/sword_silver.png');
+
+    this.load.image('p_head', './assets/Characters/Player male/male_head.png');
+    this.load.image('p_body', './assets/Characters/Player male/male_body.png');
+    this.load.image('p_arm', './assets/Characters/Player male/male_arm.png');
+    this.load.image('p_leg', './assets/Characters/Player male/male_leg.png');
+
+    this.load.image('z_head', './assets/Characters/Zombie/zombie_head.png');
+    this.load.image('z_body', './assets/Characters/Zombie/zombie_body.png');
+    this.load.image('z_arm', './assets/Characters/Zombie/zombie_arm.png');
+    this.load.image('z_leg', './assets/Characters/Zombie/zombie_leg.png');
+}
 
 function create() {
     world = new World(this);
@@ -80,7 +98,7 @@ function create() {
         const typeToPlace = inventory.getHandBlockType();
 
         if (pointer.rightButtonDown()) {
-            if (typeToPlace !== BLOCK_TYPES.EMPTY && typeToPlace !== BLOCK_TYPES.STONE_SWORD) {
+            if (BLOCK_PLACEABLE[typeToPlace]) {
                 if (world.grid[gy] && world.grid[gy][gx] === BLOCK_TYPES.EMPTY) {
                     world.placeBlock(gx, gy, typeToPlace);
                     inventory.consumeHandItem();

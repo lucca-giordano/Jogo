@@ -85,11 +85,32 @@ export class EnemyManager {
     }
 
     spawnEnemy(x, y) {
-        // Monstro retangular (zumbi roxo/vermelho)
-        const enemy = this.scene.add.rectangle(x, y, 24, 48, 0x800080);
+        const enemy = this.scene.add.container(x, y);
+
+        const z_body = this.scene.add.image(0, 0, 'z_body');
+        const bodyH = z_body.displayHeight;
+
+        const z_head = this.scene.add.image(0, 0, 'z_head');
+        z_head.y = -bodyH / 2 - z_head.displayHeight / 2 + 4;
+
+        const z_arm_image = this.scene.add.image(0, 0, 'z_arm').setOrigin(0.5, 0.1);
+        const z_arm = this.scene.add.container(0, -bodyH / 2 + 4, [z_arm_image]);
+
+        const z_leg = this.scene.add.image(0, 0, 'z_leg').setOrigin(0.5, 0);
+        z_leg.y = bodyH / 2 - 4;
+
+        enemy.add([z_leg, z_body, z_head, z_arm]);
+
+        // Ajuste de Escala Global do Personagem (~64px altura)
+        const scaleFactor = 64 / (z_head.displayHeight + bodyH + z_leg.displayHeight - 8);
+        enemy.setScale(scaleFactor);
+        enemy.baseScale = scaleFactor;
+
         this.enemiesGroup.add(enemy);
 
         this.scene.physics.add.existing(enemy);
+        enemy.body.setSize(24 / enemy.baseScale, 48 / enemy.baseScale);
+        // Offset is now dynamic in update()
         enemy.body.setCollideWorldBounds(true);
         enemy.body.setGravityY(400); // Igual o player
 
@@ -97,6 +118,19 @@ export class EnemyManager {
         enemy.body.setBounce(0.1);
 
         enemy.speed = Phaser.Math.Between(40, 70); // Velocidades aleatórias 
+
+        enemy.z_leg = z_leg;
+        enemy.z_arm = z_arm;
+
+        enemy.walkTweenLeg = this.scene.tweens.add({
+            targets: z_leg,
+            angle: { from: -15, to: 15 },
+            duration: Phaser.Math.Between(250, 350),
+            yoyo: true,
+            repeat: -1
+        });
+
+        enemy.walkTweenLeg.pause();
     }
 
     updateEnemyAI(enemy) {
@@ -112,16 +146,40 @@ export class EnemyManager {
         }
 
         // Mover para o jogador
-        // 5 pixels de "deadzone" pra não ficar tremendo ao chegar no pixel exato
+        let moving = false;
         if (Math.abs(distToPlayerX) > 5) {
             const direction = Math.sign(distToPlayerX);
             enemy.body.setVelocityX(enemy.speed * direction);
+            enemy.scaleX = direction * -enemy.baseScale; // Inverte logicamente de multiplicador (Moonwalk Fix)
+            moving = true;
         } else {
             enemy.body.setVelocityX(0);
         }
 
+        // Hitbox dinâmico
+        if (enemy.scaleX < 0) { // facing right 
+            enemy.body.setOffset(12 / enemy.baseScale, -24 / enemy.baseScale);
+        } else {
+            enemy.body.setOffset(-12 / enemy.baseScale, -24 / enemy.baseScale);
+        }
+
         // Inteligência básica de pulo
         const isGrounded = enemy.body.onFloor() || enemy.body.touching.down;
+
+        if (moving && isGrounded) {
+            if (enemy.walkTweenLeg && enemy.walkTweenLeg.isPaused()) {
+                enemy.walkTweenLeg.resume();
+            }
+            if (enemy.z_leg && enemy.z_arm) {
+                enemy.z_arm.angle = -enemy.z_leg.angle; // Movimento Braço x Perna Sincronizados Opostos
+            }
+        } else {
+            if (enemy.walkTweenLeg && !enemy.walkTweenLeg.isPaused()) {
+                enemy.walkTweenLeg.pause();
+            }
+            if (enemy.z_leg) enemy.z_leg.angle = 0;
+            if (enemy.z_arm) enemy.z_arm.angle = 0;
+        }
 
         // Se bateu de cara numa parede e tá no chão, pula pra tentar subir
         // Trazendo um delay simples pra ele não pular num frame minúsculo q encostar
