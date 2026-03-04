@@ -1,4 +1,4 @@
-import { BLOCK_TYPES, createItemVisual } from './World.js';
+import { BLOCK_TYPES, BLOCK_PLACEABLE, createItemVisual } from './World.js';
 
 export class Player {
     constructor(scene, x, y) {
@@ -31,19 +31,16 @@ export class Player {
         this.scene.physics.add.existing(this.sprite);
 
         // Recalculando Hitbox com a nova escala (24x48 lógicos na escala afetada)
-        // SetSize em Arcade afeta os pixels reais independentemente da renderização em v3, mas pra garantir:
         this.sprite.body.setSize(24 / this.baseScale, 48 / this.baseScale);
-        // Offset is dynamic in update() based on direction
 
-        // Tool/Weapon sprite usando o visual do item customizado (mantendo a proporção da espada)
-        this.toolSprite = this.scene.add.image(0, 0, 'sword_stone').setOrigin(0.5, 1);
-        // Escala proporcional da espada baseada na largura (ex: max 16px largura pra mão), e Aumentada em exatos 3x
-        const toolScale = (16 / this.toolSprite.width) * 3;
-        this.toolSprite.setScale(toolScale);
-        this.baseToolScale = toolScale;
+        // Tool/Weapon visual usando o visual do item customizado (container)
+        this.currentHandType = null;
+        this.currentHandType = null;
+        this.toolVisual = null;
+        // Fator de escala base padrão (2x o tamanho visual de 16px)
+        this.defaultToolScale = 2;
+        this.baseToolScale = this.defaultToolScale;
 
-        this.toolSprite.setVisible(false);
-        this.toolSprite.setDepth(10); // Display in front of player
         this.facingRight = true;
         this.isAttacking = false;
 
@@ -68,9 +65,13 @@ export class Player {
 
         this.walkTweenLeg.pause();
 
-        // Fase 4: Sobrevivência
+        // Fase 4: Sobrevivência (HP, Hunger)
         this.hp = 3;
         this.isInvulnerable = false;
+
+        this.hunger = 3.0;
+        this.hungerTimer = 0;
+        this.regenTimer = 0;
     }
 
     takeDamage(inventory) {
@@ -98,13 +99,47 @@ export class Player {
             onComplete: () => {
                 this.sprite.alpha = 1;
                 this.isInvulnerable = false;
+                if (!this.isAttacking) {
+                    this.toolVisual.angle = 0;
+                }
             }
         });
     }
 
-    update() {
+    updateSurvivalCounters(delta, inventory) {
+        // Degradação da fome: -0.5 a cada 30 segundos (30000ms)
+        this.hungerTimer += delta;
+        if (this.hungerTimer >= 30000) {
+            this.hungerTimer -= 30000;
+            if (this.hunger > 0) {
+                this.hunger = Math.max(0, this.hunger - 0.5);
+                if (inventory.setHunger) {
+                    inventory.setHunger(this.hunger);
+                }
+            }
+        }
+
+        // Regeneração de Vida: +1 a cada 15 segundos se Fome == 3.0
+        if (this.hunger === 3.0 && this.hp < 3) {
+            this.regenTimer += delta;
+            if (this.regenTimer >= 15000) {
+                this.regenTimer -= 15000;
+                this.hp++;
+                if (inventory.setHP) {
+                    inventory.setHP(this.hp);
+                }
+            }
+        } else {
+            // Zera o progresso de regeneração caso tome dano, tenha a fome reduzida, ou vida cheia
+            this.regenTimer = 0;
+        }
+    }
+
+    update(delta, inventory) {
         const speed = 160;
         let moving = false;
+
+        this.updateSurvivalCounters(delta, inventory);
 
         // Fixed velocity approach helps avoid physics slipping
         if (this.cursors.left.isDown || this.keyA.isDown) {
@@ -145,34 +180,71 @@ export class Player {
             this.sprite.body.setOffset(-12 / this.baseScale, -24 / this.baseScale);
         }
 
-        // Update Tool Sprite position to stick to the toolAnchor global matrix
-        if (this.toolSprite.visible) {
+        // Update Tool Visual position to stick to the toolAnchor global matrix
+        if (this.toolVisual) {
             const matrix = this.toolAnchor.getWorldTransformMatrix();
             const flipMult = this.facingRight ? 1 : -1;
 
-            // Puxar a espada alguns pixels para trás e ajustar altura (offset)
+            // Puxar a visualização alguns pixels para trás e ajustar altura (offset)
             const offsetX = 12 * flipMult;
             const offsetY = 5;
 
-            this.toolSprite.setPosition(matrix.tx + offsetX, matrix.ty + offsetY);
-            this.toolSprite.scaleX = flipMult * this.baseToolScale;
-            this.toolSprite.scaleY = this.baseToolScale;
+            this.toolVisual.setPosition(matrix.tx + offsetX, matrix.ty + offsetY);
+            this.toolVisual.scaleX = flipMult * this.baseToolScale;
+            this.toolVisual.scaleY = this.baseToolScale;
 
             if (!this.isAttacking) {
-                this.toolSprite.angle = 0;
+                this.toolVisual.angle = 0;
+            }
+        }
+    }
+
+    updateTool(handType) {
+        if (this.currentHandType === handType) return;
+        this.currentHandType = handType;
+
+        if (this.toolVisual) {
+            this.toolVisual.destroy();
+            this.toolVisual = null;
+        }
+
+        if (handType === BLOCK_TYPES.EMPTY) {
+            return;
+        }
+
+        // Tamanho visual base = 16px (metade do tamanho de um bloco no Mundo)
+        this.toolVisual = createItemVisual(this.scene, 0, 0, handType, 16);
+        this.toolVisual.setDepth(10); // Display in front of player
+
+        // --- Verificação de Escala ---
+        // Se for um bloco colocável ou uma maçã centralizada, a escala reduz 50% para caber na mão legal
+        if (BLOCK_PLACEABLE[handType] || handType === BLOCK_TYPES.APPLE) {
+            this.baseToolScale = 1; // 50% menor em vista do default 2
+        } else {
+            this.baseToolScale = this.defaultToolScale; // 2x
+        }
+
+        // Ajuste no pivô da textura interna para ficar como se tivesse sendo segurado
+        const inner = this.toolVisual.first;
+        if (inner) {
+            if (handType === BLOCK_TYPES.STONE_SWORD) {
+                inner.setOrigin(0.5, 1);
+            } else {
+                // Blocos e itens genéricos ficam centralizados
+                inner.setOrigin(0.5, 0.5);
             }
         }
     }
 
     attack() {
-        if (this.isAttacking) return;
+        if (this.isAttacking || !this.toolVisual) return;
         this.isAttacking = true;
 
         const startAngle = 0;
         const endAngle = this.facingRight ? 90 : -90;
 
         this.scene.tweens.add({
-            targets: this.toolSprite,
+            targets: this.toolVisual,
             angle: { from: startAngle, to: endAngle },
             duration: 150,
             yoyo: true,
@@ -180,5 +252,21 @@ export class Player {
                 this.isAttacking = false;
             }
         });
+    }
+
+    eatApple(inventory) {
+        if (this.hunger < 3.0) {
+            this.hunger = Math.min(3.0, this.hunger + 1.0);
+
+            if (inventory && inventory.setHunger) {
+                inventory.setHunger(this.hunger);
+            }
+
+            // Comer maçã zera temporariamente o declínio de fome pra ser "justo"
+            this.hungerTimer = 0;
+
+            return true; // Sucedeu em comer
+        }
+        return false; // Fome cheia, não gasta a maça
     }
 }

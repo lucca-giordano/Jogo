@@ -5,16 +5,14 @@ export class Inventory {
         this.scene = scene;
 
         this.slots = [];
-        this.maxSlots = 20; // 0-8: Backpack, 9: Hand, 10-18: Crafting, 19: Output
-        this.handSlotIndex = 9;
-        this.craftingStartIndex = 10;
-        this.craftingEndIndex = 18;
-        this.outputSlotIndex = 19;
+        this.maxSlots = 19; // 0-8: Hotbar, 9-17: Crafting, 18: Output
+        this.craftingStartIndex = 9;
+        this.craftingEndIndex = 17;
+        this.outputSlotIndex = 18;
 
-        this.isOpen = false;
+        this.selectedSlotIndex = 0;
+        this.isCraftingOpen = false;
 
-        this.startX = 20;
-        this.startY = 20;
         this.slotSize = 40;
         this.spacing = 10;
 
@@ -22,6 +20,7 @@ export class Inventory {
         this.createUI();
         this.createTooltip();
         this.setupHeldItem();
+        this.setupScrollListener();
 
         // Track dragging state for right click distribution
         this.isDistributing = false;
@@ -49,83 +48,106 @@ export class Inventory {
     }
 
     createUI() {
-        this.mainGroup = this.scene.add.group();
-        this.handGroup = this.scene.add.group();
+        this.hotbarGroup = this.scene.add.group();
+        this.craftingGroup = this.scene.add.group();
 
-        // BP (0-8)
-        for (let row = 0; row < 3; row++) {
-            for (let col = 0; col < 3; col++) {
-                const index = row * 3 + col;
-                const x = this.startX + col * (this.slotSize + this.spacing);
-                const y = this.startY + row * (this.slotSize + this.spacing);
-                this.drawSlot(index, x, y, this.mainGroup);
-            }
+        // Hotbar (0-8) no topo esquerdo
+        const screenWidth = this.scene.scale.width;
+        // Margem de 20px da borda esquerda
+        const hotbarStartX = 20;
+        const hotbarStartY = 10;
+
+        for (let col = 0; col < 9; col++) {
+            const index = col;
+            const x = hotbarStartX + col * (this.slotSize + this.spacing);
+            const y = hotbarStartY;
+            this.drawSlot(index, x, y, this.hotbarGroup);
         }
 
-        // Hand (9)
-        const handX = this.scene.scale.width - this.slotSize - 20;
-        const handY = 20;
-        this.drawSlot(this.handSlotIndex, handX, handY, this.handGroup, 0xffff00);
+        // Highlight do Slot Selecionado
+        this.selectionHighlight = this.scene.add.rectangle(0, 0, this.slotSize + 6, this.slotSize + 6, 0x000000, 0)
+            .setOrigin(0, 0).setScrollFactor(0).setStrokeStyle(4, 0xffff00).setDepth(20);
+        this.hotbarGroup.add(this.selectionHighlight);
+        this.updateSelectionHighlight();
 
-        const handLabel = this.scene.add.text(handX + this.slotSize / 2, handY - 15, "Mão (1)", { fontSize: '12px', fill: '#fff' })
-            .setOrigin(0.5).setScrollFactor(0);
-        this.handGroup.add(handLabel);
-
-        // HP
+        // HP - Mover para o canto superior direito
         this.hp = 3;
         const hpGroup = this.scene.add.group();
         const heartSize = 20;
         const heartSpacing = 5;
         this.hearts = [];
 
-        const heartsStartX = handX - (3 * (heartSize + heartSpacing)) - 10;
+        const rightMargin = screenWidth - 20;
+        const heartsStartX = rightMargin - (3 * (heartSize + heartSpacing));
+        const heartsStartY = hotbarStartY;
+
         for (let i = 0; i < 3; i++) {
             const hx = heartsStartX + i * (heartSize + heartSpacing);
-            const hy = handY + (this.slotSize / 2) - (heartSize / 2);
+            const hy = heartsStartY;
             const heart = this.scene.add.rectangle(hx, hy, heartSize, heartSize, 0xff0000)
-                .setOrigin(0, 0).setScrollFactor(0);
+                .setOrigin(0, 0).setScrollFactor(0).setDepth(20);
             this.hearts.push(heart);
             hpGroup.add(heart);
         }
 
-        // Time 
-        this.timeLabel = this.scene.add.text(handX + this.slotSize, handY + this.slotSize + 10, "Status: Dia", { fontSize: '14px', fill: '#fff' })
-            .setOrigin(1, 0).setScrollFactor(0);
-        this.handGroup.add(this.timeLabel);
+        // Fome (Hunger) - Abaixo da Vida
+        this.hunger = 3.0; // max 3.0
+        const hungerGroup = this.scene.add.group();
+        this.hungerIcons = [];
 
-        // Night Counter
-        this.nightLabel = this.scene.add.text(handX + this.slotSize, handY + this.slotSize + 28, "Noite: 0", { fontSize: '14px', fill: '#fff' })
-            .setOrigin(1, 0).setScrollFactor(0);
-        this.handGroup.add(this.nightLabel);
+        const hungerStartY = heartsStartY + heartSize + 5;
 
-        // Hotkeys
-        this.scene.input.keyboard.on('keydown-ONE', () => this.moveToHand(0));
-        this.scene.input.keyboard.on('keydown-TWO', () => this.moveToHand(1));
-        this.scene.input.keyboard.on('keydown-THREE', () => this.moveToHand(2));
+        for (let i = 0; i < 3; i++) {
+            const hx = heartsStartX + i * (heartSize + heartSpacing);
+            const hy = hungerStartY;
 
-        // Crafting (10-18)
-        const craftStartX = this.startX + 3 * (this.slotSize + this.spacing) + 40;
+            // Fundo escuro (Outline/Bg)
+            const bg = this.scene.add.rectangle(hx, hy, heartSize, heartSize, 0x000000, 0.8)
+                .setOrigin(0, 0).setScrollFactor(0).setDepth(20);
+
+            // Recheio Marrom da Fome (dimensões exatas por causa do Origin 0,0)
+            const fill = this.scene.add.rectangle(hx + 2, hy + 2, heartSize - 4, heartSize - 4, 0x8b4513)
+                .setOrigin(0, 0).setScrollFactor(0).setDepth(21);
+
+            this.hungerIcons.push({ bg, fill, maxWidth: heartSize - 4 });
+            hungerGroup.addMultiple([bg, fill]);
+        }
+
+        // Time and Night Counters - Movidos um pouco pra baixo para ceder espaço a fome
+        this.timeLabel = this.scene.add.text(rightMargin + heartSpacing, hungerStartY + heartSize + 10, "Status: Dia", { fontSize: '14px', fill: '#fff' })
+            .setOrigin(1, 0).setScrollFactor(0).setDepth(20);
+        this.hotbarGroup.add(this.timeLabel);
+
+        this.nightLabel = this.scene.add.text(rightMargin + heartSpacing, hungerStartY + heartSize + 28, "Noite: 0", { fontSize: '14px', fill: '#fff' })
+            .setOrigin(1, 0).setScrollFactor(0).setDepth(20);
+        this.hotbarGroup.add(this.nightLabel);
+
+        // Crafting (9-17)
+        // Posicionado na parte superior esquerda abaixo da hotbar
+        const craftStartX = 20;
+        const craftStartY = hotbarStartY + this.slotSize + 40;
+
         for (let row = 0; row < 3; row++) {
             for (let col = 0; col < 3; col++) {
                 const index = this.craftingStartIndex + row * 3 + col;
                 const x = craftStartX + col * (this.slotSize + this.spacing);
-                const y = this.startY + row * (this.slotSize + this.spacing);
-                this.drawSlot(index, x, y, this.mainGroup);
+                const y = craftStartY + row * (this.slotSize + this.spacing);
+                this.drawSlot(index, x, y, this.craftingGroup);
             }
         }
 
-        const craftLabel = this.scene.add.text(craftStartX + 1.5 * (this.slotSize + this.spacing), this.startY - 15, "Crafting", { fontSize: '12px', fill: '#fff' })
+        const craftLabel = this.scene.add.text(craftStartX + 1.5 * (this.slotSize + this.spacing), craftStartY - 15, "Crafting", { fontSize: '12px', fill: '#fff' })
             .setOrigin(0.5).setScrollFactor(0);
-        this.mainGroup.add(craftLabel);
+        this.craftingGroup.add(craftLabel);
 
-        // Output (19)
+        // Output (18)
         const outputX = craftStartX + 3 * (this.slotSize + this.spacing) + 20;
-        const outputY = this.startY + (this.slotSize + this.spacing);
-        this.drawSlot(this.outputSlotIndex, outputX, outputY, this.mainGroup, 0x00ff00);
+        const outputY = craftStartY + (this.slotSize + this.spacing);
+        this.drawSlot(this.outputSlotIndex, outputX, outputY, this.craftingGroup, 0x00ff00);
 
         const outLabel = this.scene.add.text(outputX + this.slotSize / 2, outputY - 15, "Output", { fontSize: '12px', fill: '#fff' })
             .setOrigin(0.5).setScrollFactor(0);
-        this.mainGroup.add(outLabel);
+        this.craftingGroup.add(outLabel);
 
         this.updateUIVisibility();
     }
@@ -136,7 +158,7 @@ export class Inventory {
             .setOrigin(0, 0).setScrollFactor(0).setStrokeStyle(2, outlineColor)
             .setInteractive();
 
-        // Static background (always black/dark grey)
+        // Static background
         const bg = this.scene.add.rectangle(x + 2, y + 2, this.slotSize - 4, this.slotSize - 4, 0x333333, 0.8)
             .setOrigin(0, 0).setScrollFactor(0);
 
@@ -149,7 +171,6 @@ export class Inventory {
         const text = this.scene.add.text(x + this.slotSize - 4, y + this.slotSize - 4, '', { fontSize: '14px', fill: '#fff', fontStyle: 'bold' })
             .setOrigin(1, 1).setScrollFactor(0);
 
-        // Bring text to front inside the inventory layers
         text.setDepth(20);
         iconContainer.setDepth(15);
         outline.setDepth(20);
@@ -160,22 +181,59 @@ export class Inventory {
         this.slots[index].uiBg = bg;
         this.slots[index].uiIconContainer = iconContainer;
         this.slots[index].uiText = text;
+        this.slots[index].x = x;
+        this.slots[index].y = y;
 
-        // Listeners for click and tooltip
         outline.on('pointerover', () => this.showTooltip(index));
         outline.on('pointerout', () => this.hideTooltip());
 
         outline.on('pointerdown', (pointer) => {
-            if (!this.isOpen && index !== this.handSlotIndex) return;
+            if (index >= this.craftingStartIndex && !this.isCraftingOpen) return;
             this.handleSlotClick(index, pointer);
         });
 
         outline.on('pointermove', (pointer) => {
-            if (!this.isOpen && index !== this.handSlotIndex) return;
+            if (index >= this.craftingStartIndex && !this.isCraftingOpen) return;
             if (pointer.rightButtonDown() && this.isDistributing) {
                 this.handleSlotDistribute(index);
             }
         });
+    }
+
+    setupScrollListener() {
+        this.scene.input.on('wheel', (pointer, gameObjects, deltaX, deltaY, deltaZ) => {
+            if (deltaY > 0) { // Roll down (Right)
+                this.selectedSlotIndex++;
+                if (this.selectedSlotIndex > 8) this.selectedSlotIndex = 0;
+            } else if (deltaY < 0) { // Roll up (Left)
+                this.selectedSlotIndex--;
+                if (this.selectedSlotIndex < 0) this.selectedSlotIndex = 8;
+            }
+            this.updateSelectionHighlight();
+        });
+
+        // Teclas Numéricas para Hotbar rápidas
+        this.scene.input.keyboard.on('keydown-ONE', () => this.selectSlot(0));
+        this.scene.input.keyboard.on('keydown-TWO', () => this.selectSlot(1));
+        this.scene.input.keyboard.on('keydown-THREE', () => this.selectSlot(2));
+        this.scene.input.keyboard.on('keydown-FOUR', () => this.selectSlot(3));
+        this.scene.input.keyboard.on('keydown-FIVE', () => this.selectSlot(4));
+        this.scene.input.keyboard.on('keydown-SIX', () => this.selectSlot(5));
+        this.scene.input.keyboard.on('keydown-SEVEN', () => this.selectSlot(6));
+        this.scene.input.keyboard.on('keydown-EIGHT', () => this.selectSlot(7));
+        this.scene.input.keyboard.on('keydown-NINE', () => this.selectSlot(8));
+    }
+
+    selectSlot(index) {
+        this.selectedSlotIndex = index;
+        this.updateSelectionHighlight();
+    }
+
+    updateSelectionHighlight() {
+        const slot = this.slots[this.selectedSlotIndex];
+        // Centrar o novo retângulo (3 px para fora do X e Y do slot)
+        this.selectionHighlight.x = slot.x - 3;
+        this.selectionHighlight.y = slot.y - 3;
     }
 
     setHP(newHp) {
@@ -185,6 +243,31 @@ export class Inventory {
                 this.hearts[i].setVisible(true);
             } else {
                 this.hearts[i].setVisible(false);
+            }
+        }
+    }
+
+    setHunger(newHunger) {
+        this.hunger = newHunger;
+        for (let i = 0; i < this.hungerIcons.length; i++) {
+            const icon = this.hungerIcons[i];
+
+            // Cada i representa o limite [i, i+1] da fome total.
+            // Ex: i=0 atua para fome de 0 a 1.
+            const iconValue = this.hunger - i;
+
+            if (iconValue >= 1) {
+                // Cheio (Largura Máxima)
+                icon.fill.width = icon.maxWidth;
+                icon.fill.setVisible(true);
+            } else if (iconValue > 0) {
+                // Parcial (meia fome) -> Exato 50% para visualização pedida
+                icon.fill.width = icon.maxWidth / 2;
+                icon.fill.setVisible(true);
+            } else {
+                // Vazio
+                icon.fill.setVisible(false);
+                icon.fill.width = 0;
             }
         }
     }
@@ -216,6 +299,15 @@ export class Inventory {
             this.heldContainer.add(visual);
             this.heldText.setText(this.heldItem.amount.toString());
             this.heldText.setVisible(true);
+
+            // Force position immediately
+            const pointer = this.scene.input.activePointer;
+            if (pointer) {
+                this.heldContainer.x = pointer.x;
+                this.heldContainer.y = pointer.y;
+                this.heldText.x = pointer.x + 12;
+                this.heldText.y = pointer.y + 12;
+            }
         } else {
             this.heldItem.type = BLOCK_TYPES.EMPTY;
             this.heldItem.amount = 0;
@@ -323,20 +415,18 @@ export class Inventory {
     }
 
     toggle() {
-        this.isOpen = !this.isOpen;
+        this.isCraftingOpen = !this.isCraftingOpen;
         this.updateUIVisibility();
-        if (!this.isOpen) {
+        if (!this.isCraftingOpen) {
             this.hideTooltip();
         }
     }
 
     updateUIVisibility() {
-        this.mainGroup.setVisible(this.isOpen);
+        this.craftingGroup.setVisible(this.isCraftingOpen);
 
-        for (let i = 0; i < this.maxSlots; i++) {
-            if (i === this.handSlotIndex) continue;
-
-            if (!this.isOpen) {
+        for (let i = this.craftingStartIndex; i < this.maxSlots; i++) {
+            if (!this.isCraftingOpen) {
                 this.slots[i].uiIconContainer.setVisible(false);
                 this.slots[i].uiText.setVisible(false);
                 this.slots[i].uiOutline.disableInteractive();
@@ -351,7 +441,8 @@ export class Inventory {
     }
 
     addItem(type) {
-        const validSlots = [...Array(10).keys()];
+        // Apenas procura Hotbar (0 a 8)
+        const validSlots = [...Array(9).keys()];
 
         for (let i of validSlots) {
             if (this.slots[i].type === type) {
@@ -372,8 +463,12 @@ export class Inventory {
         return false;
     }
 
+    getHandBlockType() {
+        return this.slots[this.selectedSlotIndex].type;
+    }
+
     consumeHandItem() {
-        const hand = this.slots[this.handSlotIndex];
+        const hand = this.slots[this.selectedSlotIndex];
         if (hand.type === BLOCK_TYPES.EMPTY) return null;
 
         const typeToPlace = hand.type;
@@ -381,35 +476,13 @@ export class Inventory {
         if (hand.amount <= 0) {
             hand.type = BLOCK_TYPES.EMPTY;
         }
-        this.updateSlotUI(this.handSlotIndex);
+        this.updateSlotUI(this.selectedSlotIndex);
         return typeToPlace;
-    }
-
-    getHandBlockType() {
-        return this.slots[this.handSlotIndex].type;
-    }
-
-    moveToHand(slotIndex) {
-        const slot = this.slots[slotIndex];
-        const hand = this.slots[this.handSlotIndex];
-
-        const tempType = hand.type;
-        const tempAmount = hand.amount;
-
-        hand.type = slot.type;
-        hand.amount = slot.amount;
-
-        slot.type = tempType;
-        slot.amount = tempAmount;
-
-        this.updateSlotUI(slotIndex);
-        this.updateSlotUI(this.handSlotIndex);
-        this.checkRecipe();
     }
 
     updateSlotUI(index) {
         const slot = this.slots[index];
-        slot.uiIconContainer.removeAll(true); // Clear previous visual
+        slot.uiIconContainer.removeAll(true);
 
         if (slot.type === BLOCK_TYPES.EMPTY || slot.amount <= 0) {
             slot.type = BLOCK_TYPES.EMPTY;
@@ -420,13 +493,11 @@ export class Inventory {
             const visual = createItemVisual(this.scene, 0, 0, slot.type, this.slotSize / 2);
             slot.uiIconContainer.add(visual);
 
-            if (this.isOpen || index === this.handSlotIndex) {
+            if (index < this.craftingStartIndex || this.isCraftingOpen) {
                 slot.uiIconContainer.setVisible(true);
-            }
-            slot.uiText.setText(slot.amount.toString());
-            if (this.isOpen || index === this.handSlotIndex) {
                 slot.uiText.setVisible(true);
             }
+            slot.uiText.setText(slot.amount.toString());
         }
     }
 
@@ -434,7 +505,6 @@ export class Inventory {
         return this.heldItem && this.heldItem.amount > 0;
     }
 
-    // --- TOOLTIP LOGIC ---
     createTooltip() {
         const bg = this.scene.add.rectangle(0, 0, 80, 24, 0x000000, 0.8)
             .setOrigin(0, 0).setScrollFactor(0);
@@ -445,7 +515,7 @@ export class Inventory {
         this.tooltipTxt = txt;
         this.tooltipBg = bg;
         this.tooltipGroup.setVisible(false);
-        this.tooltipGroup.setDepth(200); // above all
+        this.tooltipGroup.setDepth(200);
 
         this.scene.input.on('pointermove', (pointer) => {
             if (this.tooltipGroup.scene) {
@@ -458,7 +528,7 @@ export class Inventory {
     }
 
     showTooltip(index) {
-        if (!this.isOpen && index !== this.handSlotIndex) return;
+        if (index >= this.craftingStartIndex && !this.isCraftingOpen) return;
         const slot = this.slots[index];
         if (slot.type !== BLOCK_TYPES.EMPTY && this.heldItem.amount === 0) {
             const name = BLOCK_NAMES[slot.type] || "Desconhecido";
@@ -493,7 +563,6 @@ export class Inventory {
         let outputAmount = 0;
         let matchedRecipeId = null;
 
-        // Recipe 1: 1 Wood -> 4 Planks
         if (woodCount > 0 && otherCount === 0) {
             outputType = BLOCK_TYPES.PLANK;
             outputAmount = 4;
@@ -517,7 +586,6 @@ export class Inventory {
     }
 
     checkPositionalRecipes(grid) {
-        // Find bounding box
         let minR = 3, maxR = -1, minC = 3, maxC = -1;
         let totalItems = 0;
 
